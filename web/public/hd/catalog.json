@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "titleCover": "hd/cover.webp",
+  "sprites": {
+    "robinson": {
+      "file": "hd/sprites/robinson.webp",
+      "w": 111,
+      "h": 256
+    },
+    "shipwreck": {
+      "file": "hd/sprites/shipwreck.webp",
+      "w": 320,
+      "h": 265
+    },
+    "ship": {
+      "file": "hd/sprites/ship.webp",
+      "w": 139,
+      "h": 320
+    },
+    "palm": {
+      "file": "hd/sprites/palm.webp",
+      "w": 192,
+      "h": 180
+    },
+    "tent": {
+      "file": "hd/sprites/tent.webp",
+      "w": 224,
+      "h": 193
+    },
+    "cabin": {
+      "file": "hd/sprites/cabin.webp",
+      "w": 256,
+      "h": 248
+    },
+    "cliff": {
+      "file": "hd/sprites/cliff.webp",
+      "w": 160,
+      "h": 111
+    }
+  },
+  "terrain": {
+    "0": "hd/terrain/0.webp",
+    "1": "hd/terrain/1.webp",
+    "2": "hd/terrain/2.webp",
+    "3": "hd/terrain/3.webp",
+    "4": "hd/terrain/4.webp",
+    "5": "hd/terrain/5.webp",
+    "6": "hd/terrain/6.webp",
+    "7": "hd/terrain/7.webp",
+    "8": "hd/terrain/8.webp",
+    "9": "hd/terrain/9.webp",
+    "10": "hd/terrain/10.webp",
+    "11": "hd/terrain/11.webp",
+    "12": "hd/terrain/12.webp",
+    "13": "hd/terrain/13.webp",
+    "14": "hd/terrain/14.webp",
+    "15": "hd/terrain/15.webp"
+  }
+}

@@ -13,6 +13,7 @@ import { isDeepWater, isShallowWater } from "./sim/LegacyWorld";
 import { hasSavedGame, loadGame, saveGame } from "./platform/Storage";
 import { sound } from "./platform/Audio";
 import { loadSpriteAtlas } from "./render/SpriteAtlas";
+import { loadHdArt } from "./render/HdArt";
 import { IslandRenderer } from "./render/IslandRenderer";
 
 async function loadBinary(url: string): Promise<Uint8Array> {
@@ -52,9 +53,10 @@ async function bootstrap(): Promise<void> {
   const uiRoot = document.getElementById("ui-root")!;
   uiRoot.innerHTML = `<div class="title-screen"><div class="title-card"><p>Loading island assets...</p></div></div>`;
 
-  const [atlas, objectsData, stringsData, terrain, borders, decor, objects, rocks] =
+  const [atlas, hdArt, objectsData, stringsData, terrain, borders, decor, objects, rocks] =
     await Promise.all([
       loadSpriteAtlas("./assets"),
+      loadHdArt("."),
       loadJson<ObjectsData>("./assets/objects.json"),
       loadJson<StringsData>("./assets/strings.json"),
       loadBinary("./assets/map/terrain.bin"),
@@ -66,7 +68,8 @@ async function bootstrap(): Promise<void> {
 
   const layers: MapLayers = { terrain, borders, decor, objects, rocks };
   const runtime = new GameRuntime(layers, objectsData.objects);
-  const renderer = new IslandRenderer(stage, atlas, layers, objectsData.objects);
+  const renderer = new IslandRenderer(stage, atlas, layers, objectsData.objects, hdArt);
+  renderer.setHdMode(hdArt !== null);
 
   runtime.onEvent = (kind) => {
     const s = runtime.state;
@@ -286,16 +289,18 @@ async function bootstrap(): Promise<void> {
 
     if (s.screen === "title") {
       const canLoad = hasSavedGame();
+      const coverSrc = renderer.hdMode && hdArt?.cover ? "./hd/cover.webp" : "./assets/bs/BS0.png";
       uiRoot.innerHTML = `
         <div class="title-screen">
           <div class="title-card">
-            <img class="title-art" src="./assets/bs/BS0.png" alt="Robinson Crusoe Shipwrecked" />
-            <p class="title-sub">Shipwrecked • Web Port</p>
+            <img class="title-art" src="${coverSrc}" alt="Robinson Crusoe Shipwrecked" style="${renderer.hdMode && hdArt?.cover ? "image-rendering:auto;width:210px;height:280px;object-fit:cover;" : ""}" />
+            <p class="title-sub">Shipwrecked • ${renderer.hdMode && hdArt?.cover ? "HD Web Port" : "Classic Web Port"}</p>
             <div class="title-actions">
               <button class="btn-primary" id="btn-new">${stringsData.ui.newGame}</button>
               <button id="btn-load" ${canLoad ? "" : "disabled"}>${stringsData.ui.load}</button>
               <button id="btn-help">${stringsData.ui.help}</button>
-              <button id="btn-credits" style="grid-column:1/-1">${stringsData.ui.credits}</button>
+              <button id="btn-credits">${stringsData.ui.credits}</button>
+              <button id="btn-title-hd">${renderer.hdMode ? "Art: HD" : "Art: Classic"}</button>
             </div>
           </div>
         </div>
@@ -317,6 +322,10 @@ async function bootstrap(): Promise<void> {
       });
       document.getElementById("btn-credits")?.addEventListener("click", () => {
         runtime.state.screen = "credits";
+        renderUI(true);
+      });
+      document.getElementById("btn-title-hd")?.addEventListener("click", () => {
+        renderer.setHdMode(!renderer.hdMode);
         renderUI(true);
       });
       return;
@@ -620,6 +629,7 @@ async function bootstrap(): Promise<void> {
         <button id="b-hunt" title="Shortcut: U">Hunt</button>
         <button id="b-save" title="Shortcut: P / F5">Save</button>
         <button id="b-pad" title="Toggle Touch D-Pad">${showTouchPad ? "Pad On" : "Pad"}</button>
+        <button id="b-hd" title="Toggle HD / Classic Art">${renderer.hdMode ? "HD On" : "Classic"}</button>
         <button id="b-sound">${s.soundEnabled ? "SFX On" : "SFX Off"}</button>
       </div>
       ${modalHtml}
@@ -646,6 +656,13 @@ async function bootstrap(): Promise<void> {
       if (tc) tc.classList.toggle("visible", showTouchPad);
       const bp = document.getElementById("b-pad");
       if (bp) bp.textContent = showTouchPad ? "Pad On" : "Pad";
+    });
+    document.getElementById("b-hd")?.addEventListener("click", () => {
+      renderer.setHdMode(!renderer.hdMode);
+      const bh = document.getElementById("b-hd");
+      if (bh) bh.textContent = renderer.hdMode ? "HD On" : "Classic";
+      runtime.showToast(renderer.hdMode ? "HD Art enabled" : "Classic J2ME Pixel Art enabled", 1800);
+      renderUI(true);
     });
     document.getElementById("b-sound")?.addEventListener("click", () => {
       s.soundEnabled = !s.soundEnabled;

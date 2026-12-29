@@ -3,6 +3,7 @@ import { DIR, ITEM, MAP_HEIGHT, MAP_WIDTH, TERRAIN, TILE_SIZE, WATER_TILES } fro
 import type { MapLayers, ObjectDef } from "../core/DataTables";
 import type { GameState } from "../core/GameState";
 import { drawAtlasSprite, drawTileFromBS1, type LoadedAtlas } from "./SpriteAtlas";
+import type { LoadedHdArt } from "./HdArt";
 
 /** Deterministic visual color + glyph badge for world objects without hardcoded BS13 remap */
 function getItemVisual(itemId: number, defs: ObjectDef[]): {
@@ -92,17 +93,21 @@ export class IslandRenderer {
   private floatingTexts: Array<{ text: string; x: number; y: number; color: string; age: number; maxAge: number }> = [];
   private walkMarker: { x: number; y: number; age: number } | null = null;
   private lightningAlpha = 0;
+  private hdArt: LoadedHdArt | null = null;
+  hdMode = true;
 
   constructor(
     container: HTMLElement,
     atlas: LoadedAtlas,
     layers: MapLayers,
     defs: ObjectDef[],
+    hdArt: LoadedHdArt | null = null,
   ) {
     this.container = container;
     this.atlas = atlas;
     this.layers = layers;
     this.defs = defs;
+    this.hdArt = hdArt;
 
     this.canvas = document.createElement("canvas");
     this.canvas.className = "game-canvas";
@@ -130,6 +135,15 @@ export class IslandRenderer {
 
     this.resize();
     void this.tryInitWebGLOverlay();
+  }
+
+  setHdArt(hdArt: LoadedHdArt | null): void {
+    this.hdArt = hdArt;
+  }
+
+  setHdMode(enabled: boolean): void {
+    this.hdMode = enabled;
+    this.canvas.style.imageRendering = enabled ? "auto" : "pixelated";
   }
 
   addFloatingText(text: string, worldX: number, worldY: number, color = "#ffe58f"): void {
@@ -191,8 +205,9 @@ export class IslandRenderer {
 
   render(state: GameState, timeSec: number): void {
     const ctx = this.ctx;
+    const useHd = this.hdMode && this.hdArt !== null;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = useHd;
 
     const viewW = this.width / this.zoom;
     const viewH = this.height / this.zoom;
@@ -220,14 +235,19 @@ export class IslandRenderer {
     const startTy = Math.max(0, Math.floor(this.camY / TILE_SIZE) - 1);
     const endTy = Math.min(MAP_HEIGHT - 1, Math.ceil((this.camY + viewH) / TILE_SIZE) + 1);
 
-    // 1. Terrain layer (BIGislandFULL -> BS1.png)
+    // 1. Terrain layer (HD 128x128 WebP when HD mode on, BS1.png in Classic mode)
     for (let ty = startTy; ty <= endTy; ty++) {
       for (let tx = startTx; tx <= endTx; tx++) {
         const idx = ty * MAP_WIDTH + tx;
         const t = this.layers.terrain[idx];
         const px = tx * TILE_SIZE;
         const py = ty * TILE_SIZE;
-        drawTileFromBS1(ctx, this.atlas, t, px, py, TILE_SIZE);
+        const hdTile = useHd ? this.hdArt?.terrain[t] : undefined;
+        if (hdTile) {
+          ctx.drawImage(hdTile, px, py, TILE_SIZE + 0.25, TILE_SIZE + 0.25);
+        } else {
+          drawTileFromBS1(ctx, this.atlas, t, px, py, TILE_SIZE);
+        }
 
         // Animated water shimmer & shoreline foam crests
         if (WATER_TILES.has(t)) {
@@ -262,30 +282,33 @@ export class IslandRenderer {
       }
     }
 
-    // 1.5 Terrain Border Splatters (BIGislandBorders -> BS8.png organic transitions at biome edges)
-    for (let ty = startTy; ty <= endTy; ty++) {
-      for (let tx = startTx; tx <= endTx; tx++) {
-        const idx = ty * MAP_WIDTH + tx;
-        const border = this.layers.borders[idx];
-        if (border <= 0) continue;
-        const curT = this.layers.terrain[idx];
-        const differs =
-          (ty > 0 && this.layers.terrain[idx - MAP_WIDTH] !== curT) ||
-          (ty < MAP_HEIGHT - 1 && this.layers.terrain[idx + MAP_WIDTH] !== curT) ||
-          (tx > 0 && this.layers.terrain[idx - 1] !== curT) ||
-          (tx < MAP_WIDTH - 1 && this.layers.terrain[idx + 1] !== curT);
-        if (!differs) continue;
-        const px = tx * TILE_SIZE;
-        const py = ty * TILE_SIZE;
-        const bIdx = Math.min(12, Math.max(0, border - 1));
-        ctx.save();
-        ctx.globalAlpha = 0.72;
-        drawAtlasSprite(ctx, this.atlas, 8, bIdx, px, py, 1);
-        ctx.restore();
+    // 1.5 Terrain Border Splatters (Classic mode uses BS8.png organic transitions at biome edges)
+    if (!useHd) {
+      for (let ty = startTy; ty <= endTy; ty++) {
+        for (let tx = startTx; tx <= endTx; tx++) {
+          const idx = ty * MAP_WIDTH + tx;
+          const border = this.layers.borders[idx];
+          if (border <= 0) continue;
+          const curT = this.layers.terrain[idx];
+          const differs =
+            (ty > 0 && this.layers.terrain[idx - MAP_WIDTH] !== curT) ||
+            (ty < MAP_HEIGHT - 1 && this.layers.terrain[idx + MAP_WIDTH] !== curT) ||
+            (tx > 0 && this.layers.terrain[idx - 1] !== curT) ||
+            (tx < MAP_WIDTH - 1 && this.layers.terrain[idx + 1] !== curT);
+          if (!differs) continue;
+          const px = tx * TILE_SIZE;
+          const py = ty * TILE_SIZE;
+          const bIdx = Math.min(12, Math.max(0, border - 1));
+          ctx.save();
+          ctx.globalAlpha = 0.72;
+          drawAtlasSprite(ctx, this.atlas, 8, bIdx, px, py, 1);
+          ctx.restore();
+        }
       }
     }
 
-    // 2. Authentic Exkee Rock Cliffs (BIGislandRocks -> BS4.png) & Decor (BIGislandDecor -> BS7.png)
+    // 2. Rock Cliffs (HD mossy boulder sprite in HD mode, BS4.png cliffs in Classic mode)
+    const hdCliff = useHd ? this.hdArt?.sprites.cliff : undefined;
     for (let ty = startTy; ty <= endTy; ty++) {
       for (let tx = startTx; tx <= endTx; tx++) {
         const idx = ty * MAP_WIDTH + tx;
@@ -294,13 +317,26 @@ export class IslandRenderer {
         const py = ty * TILE_SIZE;
 
         if (rock > 0 && rock < 50) {
-          // Exact data.g.e[1..48] = (4 << 16) | (rock - 1)
-          const spIdx = Math.min(47, Math.max(0, rock - 1));
-          drawAtlasSprite(ctx, this.atlas, 4, spIdx, px, py, 1);
+          if (hdCliff) {
+            ctx.fillStyle = "rgba(0,0,0,0.22)";
+            ctx.beginPath();
+            ctx.ellipse(px + 8, py + 13.5, 8.5, 3.8, 0, 0, Math.PI * 2);
+            ctx.fill();
+            const aspect = hdCliff.height / hdCliff.width;
+            const dw = 20;
+            const dh = dw * aspect;
+            ctx.drawImage(hdCliff, px - 2, py + 15 - dh, dw, dh);
+          } else {
+            // Exact data.g.e[1..48] = (4 << 16) | (rock - 1)
+            const spIdx = Math.min(47, Math.max(0, rock - 1));
+            drawAtlasSprite(ctx, this.atlas, 4, spIdx, px, py, 1);
+          }
         }
       }
     }
 
+    // 2.5 Foliage & Decor (HD palms on sparse canopies in HD mode, BS7.png in Classic mode)
+    const hdPalm = useHd ? this.hdArt?.sprites.palm : undefined;
     for (let ty = startTy; ty <= endTy; ty++) {
       for (let tx = startTx; tx <= endTx; tx++) {
         const idx = ty * MAP_WIDTH + tx;
@@ -308,9 +344,18 @@ export class IslandRenderer {
         if (decor <= 0) continue;
         const px = tx * TILE_SIZE + TILE_SIZE / 2;
         const py = ty * TILE_SIZE + TILE_SIZE / 2;
-        // Authentic jungle foliage/driftwood/props from BS7.png (86 sprites)
-        const dIdx = (decor - 1) % this.atlas.data.sheets[7].count;
-        drawAtlasSprite(ctx, this.atlas, 7, dIdx, px, py + 4, 0.75);
+        if (hdPalm && (decor % 5 === 1 || decor === 35 || decor === 18)) {
+          const sway = Math.sin(timeSec * 1.4 + tx * 0.7 + ty * 0.4) * 0.7;
+          ctx.fillStyle = "rgba(0,0,0,0.18)";
+          ctx.beginPath();
+          ctx.ellipse(px + 1, py + 6, 9, 4.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.drawImage(hdPalm, px - 13 + sway, py - 15, 26, 24);
+        } else {
+          // Authentic jungle foliage/driftwood/props from BS7.png (86 sprites)
+          const dIdx = (decor - 1) % this.atlas.data.sheets[7].count;
+          drawAtlasSprite(ctx, this.atlas, 7, dIdx, px, py + 4, 0.75);
+        }
       }
     }
 
@@ -336,21 +381,41 @@ export class IslandRenderer {
           ctx.stroke();
         }
 
-        // Authentic iconic structures from BS6.png
+        // Authentic iconic structures (HD WebP when enabled, BS6.png in Classic mode)
         if (itemId === ITEM.PIRATE_SHIPWRECK) {
-          drawAtlasSprite(ctx, this.atlas, 6, 1, px, py + 10, 0.55);
+          const hd = useHd ? this.hdArt?.sprites.shipwreck : undefined;
+          if (hd) {
+            ctx.drawImage(hd, px - 38, py - 30, 76, 63);
+          } else {
+            drawAtlasSprite(ctx, this.atlas, 6, 1, px, py + 10, 0.55);
+          }
           continue;
         }
         if (itemId === ITEM.PIRATE_SHIP) {
-          drawAtlasSprite(ctx, this.atlas, 6, 0, px, py + 10, 0.55);
+          const hd = useHd ? this.hdArt?.sprites.ship : undefined;
+          if (hd) {
+            ctx.drawImage(hd, px - 22, py - 46, 44, 96);
+          } else {
+            drawAtlasSprite(ctx, this.atlas, 6, 0, px, py + 10, 0.55);
+          }
           continue;
         }
         if (itemId === ITEM.TENT) {
-          drawAtlasSprite(ctx, this.atlas, 6, 2, px, py + 8, 0.8);
+          const hd = useHd ? this.hdArt?.sprites.tent : undefined;
+          if (hd) {
+            ctx.drawImage(hd, px - 18, py - 18, 36, 31);
+          } else {
+            drawAtlasSprite(ctx, this.atlas, 6, 2, px, py + 8, 0.8);
+          }
           continue;
         }
         if (itemId === ITEM.CABIN) {
-          drawAtlasSprite(ctx, this.atlas, 6, 4, px, py + 8, 0.72);
+          const hd = useHd ? this.hdArt?.sprites.cabin : undefined;
+          if (hd) {
+            ctx.drawImage(hd, px - 22, py - 24, 44, 42);
+          } else {
+            drawAtlasSprite(ctx, this.atlas, 6, 4, px, py + 8, 0.72);
+          }
           continue;
         }
         if (itemId === ITEM.FLAG) {
@@ -393,17 +458,30 @@ export class IslandRenderer {
       }
     }
 
-    // 4. Robinson Crusoe player sprite (BS3.png)
+    // 4. Robinson Crusoe player sprite (HD hand-painted hero in HD mode, BS3.png in Classic mode)
     const pShadowX = Math.round(state.playerX);
     const pShadowY = Math.round(state.playerY + 2);
-    ctx.fillStyle = "rgba(0,0,0,0.32)";
+    ctx.fillStyle = "rgba(0,0,0,0.34)";
     ctx.beginPath();
-    ctx.ellipse(pShadowX, pShadowY, 6, 3, 0, 0, Math.PI * 2);
+    ctx.ellipse(pShadowX, pShadowY, 7, 3.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const spIdx = getRobinsonSpriteIndex(state.facing, state.animFrame, state.moving);
-    const bob = state.moving ? Math.abs(Math.sin(timeSec * 14)) * 1.4 : 0;
-    drawAtlasSprite(ctx, this.atlas, 3, spIdx, Math.round(state.playerX), Math.round(state.playerY + 3 - bob), 0.72);
+    const bob = state.moving ? Math.abs(Math.sin(timeSec * 14)) * 1.8 : Math.sin(timeSec * 2.5) * 0.35;
+    const hdHero = useHd ? this.hdArt?.sprites.robinson : undefined;
+    if (hdHero) {
+      const h = 30;
+      const w = h * (hdHero.width / hdHero.height);
+      const tilt = state.moving ? Math.sin(timeSec * 14) * 0.08 : 0;
+      ctx.save();
+      ctx.translate(state.playerX, state.playerY + 3 - bob);
+      if (state.facing === DIR.LEFT) ctx.scale(-1, 1);
+      ctx.rotate(tilt);
+      ctx.drawImage(hdHero, -w / 2, -h, w, h);
+      ctx.restore();
+    } else {
+      const spIdx = getRobinsonSpriteIndex(state.facing, state.animFrame, state.moving);
+      drawAtlasSprite(ctx, this.atlas, 3, spIdx, Math.round(state.playerX), Math.round(state.playerY + 3 - bob), 0.72);
+    }
 
     // 4.5 Floating pickup / status popups
     if (this.floatingTexts.length > 0) {
