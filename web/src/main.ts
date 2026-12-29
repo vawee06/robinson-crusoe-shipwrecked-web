@@ -69,13 +69,25 @@ async function bootstrap(): Promise<void> {
   const renderer = new IslandRenderer(stage, atlas, layers, objectsData.objects);
 
   runtime.onEvent = (kind) => {
-    if (kind === "pickup") sound.playPickup();
-    else if (kind === "craft") sound.playCraft();
-    else if (kind === "eat") sound.playEat();
-    else if (kind === "error") sound.playError();
-    else if (kind === "throw") sound.playThrow();
-    else if (kind === "hit") sound.playHit();
-    else if (kind === "win") sound.playWin();
+    const s = runtime.state;
+    if (kind === "pickup") {
+      sound.playPickup();
+      if (s.toast) renderer.addFloatingText(s.toast, s.playerX, s.playerY - 12, "#ffe58f");
+    } else if (kind === "craft") {
+      sound.playCraft();
+      if (s.toast) renderer.addFloatingText(s.toast, s.playerX, s.playerY - 12, "#7ee787");
+    } else if (kind === "eat") {
+      sound.playEat();
+      if (s.toast) renderer.addFloatingText(s.toast, s.playerX, s.playerY - 12, "#9be9ff");
+    } else if (kind === "error") {
+      sound.playError();
+    } else if (kind === "throw") {
+      sound.playThrow();
+    } else if (kind === "hit") {
+      sound.playHit();
+    } else if (kind === "win") {
+      sound.playWin();
+    }
   };
 
   // Expose debug handle for automated checks
@@ -85,11 +97,53 @@ async function bootstrap(): Promise<void> {
     renderer,
   };
 
+  let showTouchPad = false;
+  let modalFocusIdx = 0;
+
+  function updateModalFocus(): void {
+    const rows = uiRoot.querySelectorAll<HTMLElement>(".modal-body .list-row");
+    if (rows.length === 0) return;
+    modalFocusIdx = ((modalFocusIdx % rows.length) + rows.length) % rows.length;
+    rows.forEach((r, i) => r.classList.toggle("kb-focus", i === modalFocusIdx));
+    rows[modalFocusIdx]?.scrollIntoView({ block: "nearest" });
+  }
+
   window.addEventListener("resize", () => renderer.resize());
 
-  // Keyboard controls
+  // Full keyboard navigation (world + shortcuts + modal row selection)
   const keyMap = (code: string, down: boolean): void => {
     const s = runtime.state;
+    const inModal =
+      s.screen !== "title" &&
+      s.screen !== "playing" &&
+      !s.screen.startsWith("minigame_");
+
+    if (down && inModal) {
+      if (code === "ArrowDown" || code === "KeyS") {
+        modalFocusIdx += 1;
+        updateModalFocus();
+        return;
+      }
+      if (code === "ArrowUp" || code === "KeyW") {
+        modalFocusIdx -= 1;
+        updateModalFocus();
+        return;
+      }
+      if (code === "Enter" || code === "Space") {
+        const rows = uiRoot.querySelectorAll<HTMLElement>(".modal-body .list-row");
+        const btn = rows[modalFocusIdx]?.querySelector<HTMLButtonElement>("button:not(:disabled)");
+        btn?.click();
+        return;
+      }
+      if (code === "Escape") {
+        s.screen = s.screen === "help" || s.screen === "credits" ? (hasStarted ? "playing" : "title") : "playing";
+        s.minigame.kind = null;
+        renderUI(true);
+        return;
+      }
+      return;
+    }
+
     if (code === "ArrowUp" || code === "KeyW") runtime.input.up = down;
     else if (code === "ArrowDown" || code === "KeyS") runtime.input.down = down;
     else if (code === "ArrowLeft" || code === "KeyA") runtime.input.left = down;
@@ -97,38 +151,49 @@ async function bootstrap(): Promise<void> {
     else if (down && (code === "Space" || code === "Enter" || code === "KeyE")) {
       if (s.screen === "playing" || s.screen.startsWith("minigame_")) {
         runtime.interact();
-        renderUI();
+        renderUI(true);
+      } else if (s.screen === "title") {
+        runtime.newGame();
+        renderUI(true);
       }
     } else if (down && code === "Escape") {
       if (s.screen !== "title" && s.screen !== "playing") {
         s.screen = "playing";
         s.minigame.kind = null;
-        renderUI();
+        renderUI(true);
       }
-    } else if (down && code === "KeyI" && s.screen === "playing") {
-      s.screen = "inventory";
-      renderUI();
-    } else if (down && code === "KeyC" && s.screen === "playing") {
-      s.screen = "crafting";
-      renderUI();
-    } else if (down && code === "KeyM" && s.screen === "playing") {
-      s.screen = "map";
-      renderUI();
+    } else if (down && s.screen === "playing") {
+      if (code === "KeyI") { s.screen = "inventory"; modalFocusIdx = 0; renderUI(true); }
+      else if (code === "KeyC") { s.screen = "crafting"; modalFocusIdx = 0; renderUI(true); }
+      else if (code === "KeyM") { s.screen = "map"; renderUI(true); }
+      else if (code === "KeyT") { s.screen = "weather"; renderUI(true); }
+      else if (code === "KeyG") { s.screen = "clothes"; modalFocusIdx = 0; renderUI(true); }
+      else if (code === "KeyH") { s.screen = "storage"; modalFocusIdx = 0; renderUI(true); }
+      else if (code === "KeyR") { runtime.rest(false); renderUI(true); }
+      else if (code === "KeyK") { runtime.openCoconutGame(); renderUI(true); }
+      else if (code === "KeyU") { runtime.openHuntGame(); renderUI(true); }
+      else if (code === "KeyP" || code === "F5") {
+        const ok = saveGame(s, layers.objects, runtime.originalObjects);
+        runtime.showToast(ok ? "Game saved!" : "Save failed.", 2200);
+        renderUI(true);
+      }
     }
   };
   window.addEventListener("keydown", (e) => {
-    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) {
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "F5"].includes(e.code)) {
       e.preventDefault();
     }
     keyMap(e.code, true);
   });
   window.addEventListener("keyup", (e) => keyMap(e.code, false));
 
-  // Click/tap on world to walk toward target
+  // Click/tap on world to walk toward target with visual ring marker
   stage.addEventListener("pointerdown", (e) => {
     if (runtime.state.screen !== "playing") return;
     if ((e.target as HTMLElement)?.closest("button, .modal")) return;
-    runtime.input.pointerTarget = renderer.screenToWorld(e.clientX, e.clientY);
+    const worldPt = renderer.screenToWorld(e.clientX, e.clientY);
+    runtime.input.pointerTarget = worldPt;
+    renderer.setWalkMarker(worldPt.x, worldPt.y);
   });
 
   // UI Rendering (in-place updates during gameplay so clicks are never swallowed by DOM rebuilds)
@@ -451,11 +516,12 @@ async function bootstrap(): Promise<void> {
               <button id="btn-back-help">Close</button>
             </div>
             <div class="modal-body">
-              <div class="list-row"><div><strong>Move:</strong> Arrow keys, WASD, tap/click anywhere, or on-screen D-pad.</div></div>
-              <div class="list-row"><div><strong>Interact / Pick up:</strong> Space, Enter, E, or green prompt button.</div></div>
+              <div class="list-row"><div><strong>Move:</strong> Arrow keys, WASD, tap/click anywhere, or slide on the D-pad (toggle with <strong>Pad</strong>).</div></div>
+              <div class="list-row"><div><strong>Interact / Pick up:</strong> Space, Enter, E, green prompt button, or Touch OK button.</div></div>
               <div class="list-row"><div><strong>Goal:</strong> Survive hunger, thirst, and storms. Gather the 6 ship tools (Saw, Hammer, Compass, Map, Sextant, Anchor) and repair the <strong>Pirate Ship</strong>!</div></div>
               <div class="list-row"><div><strong>Minigames:</strong> Throw stones at coconuts (hit twice!), fish in shallow/deep water, or hunt with a bow.</div></div>
-              <div class="list-row"><div><strong>Shortcuts:</strong> I = Inventory, C = Craft, M = Map, Esc = Close.</div></div>
+              <div class="list-row"><div><strong>Shortcuts:</strong> I = Bag • C = Craft • G = Clothes • H = Storage • M = Map • T = Weather • R = Rest • K = Coconut • U = Hunt • P/F5 = Save • Esc = Close.</div></div>
+              <div class="list-row"><div><strong>Menus:</strong> Use Up/Down (or W/S) to highlight rows and Enter/Space to activate.</div></div>
             </div>
           </div>
         </div>
@@ -533,36 +599,37 @@ async function bootstrap(): Promise<void> {
         <button class="near-prompt" id="btn-near" style="display:${nearText && s.screen === "playing" ? "inline-flex" : "none"}">${nearText}</button>
       </div>
 
-      <div class="touch-controls">
-        <div class="dpad">
-          <div></div><button data-dir="up">▲</button><div></div>
-          <button data-dir="left">◀</button><div></div><button data-dir="right">▶</button>
-          <div></div><button data-dir="down">▼</button><div></div>
+      <div class="touch-controls ${showTouchPad ? "visible" : ""}" id="touch-controls">
+        <div class="dpad" id="touch-dpad">
+          <div></div><button data-dir="up" aria-label="Move Up">▲</button><div></div>
+          <button data-dir="left" aria-label="Move Left">◀</button><div></div><button data-dir="right" aria-label="Move Right">▶</button>
+          <div></div><button data-dir="down" aria-label="Move Down">▼</button><div></div>
         </div>
-        <button class="touch-ok" id="btn-touch-ok">OK</button>
+        <button class="touch-ok" id="btn-touch-ok" aria-label="Interact">OK</button>
       </div>
 
       <div class="hud-bottom">
-        <button id="b-inv">Bag</button>
-        <button id="b-craft">Craft</button>
-        <button id="b-clothes">Clothes</button>
-        <button id="b-store">Storage</button>
-        <button id="b-map">Map</button>
-        <button id="b-weather">Weather</button>
-        <button id="b-rest">Rest</button>
-        <button id="b-coco">Coconut</button>
-        <button id="b-hunt">Hunt</button>
-        <button id="b-save">Save</button>
+        <button id="b-inv" title="Shortcut: I">Bag</button>
+        <button id="b-craft" title="Shortcut: C">Craft</button>
+        <button id="b-clothes" title="Shortcut: G">Clothes</button>
+        <button id="b-store" title="Shortcut: H">Storage</button>
+        <button id="b-map" title="Shortcut: M">Map</button>
+        <button id="b-weather" title="Shortcut: T">Weather</button>
+        <button id="b-rest" title="Shortcut: R">Rest</button>
+        <button id="b-coco" title="Shortcut: K">Coconut</button>
+        <button id="b-hunt" title="Shortcut: U">Hunt</button>
+        <button id="b-save" title="Shortcut: P / F5">Save</button>
+        <button id="b-pad" title="Toggle Touch D-Pad">${showTouchPad ? "Pad On" : "Pad"}</button>
         <button id="b-sound">${s.soundEnabled ? "SFX On" : "SFX Off"}</button>
       </div>
       ${modalHtml}
     `;
 
     // Wire bottom bar buttons
-    document.getElementById("b-inv")?.addEventListener("click", () => { s.screen = "inventory"; renderUI(true); });
-    document.getElementById("b-craft")?.addEventListener("click", () => { s.screen = "crafting"; renderUI(true); });
-    document.getElementById("b-clothes")?.addEventListener("click", () => { s.screen = "clothes"; renderUI(true); });
-    document.getElementById("b-store")?.addEventListener("click", () => { s.screen = "storage"; renderUI(true); });
+    document.getElementById("b-inv")?.addEventListener("click", () => { s.screen = "inventory"; modalFocusIdx = 0; renderUI(true); });
+    document.getElementById("b-craft")?.addEventListener("click", () => { s.screen = "crafting"; modalFocusIdx = 0; renderUI(true); });
+    document.getElementById("b-clothes")?.addEventListener("click", () => { s.screen = "clothes"; modalFocusIdx = 0; renderUI(true); });
+    document.getElementById("b-store")?.addEventListener("click", () => { s.screen = "storage"; modalFocusIdx = 0; renderUI(true); });
     document.getElementById("b-map")?.addEventListener("click", () => { s.screen = "map"; renderUI(true); });
     document.getElementById("b-weather")?.addEventListener("click", () => { s.screen = "weather"; renderUI(true); });
     document.getElementById("b-rest")?.addEventListener("click", () => { runtime.rest(false); renderUI(true); });
@@ -572,6 +639,13 @@ async function bootstrap(): Promise<void> {
       const ok = saveGame(s, layers.objects, runtime.originalObjects);
       runtime.showToast(ok ? "Game saved!" : "Save failed.", 2200);
       renderUI(true);
+    });
+    document.getElementById("b-pad")?.addEventListener("click", () => {
+      showTouchPad = !showTouchPad;
+      const tc = document.getElementById("touch-controls");
+      if (tc) tc.classList.toggle("visible", showTouchPad);
+      const bp = document.getElementById("b-pad");
+      if (bp) bp.textContent = showTouchPad ? "Pad On" : "Pad";
     });
     document.getElementById("b-sound")?.addEventListener("click", () => {
       s.soundEnabled = !s.soundEnabled;
@@ -591,15 +665,37 @@ async function bootstrap(): Promise<void> {
       renderUI(true);
     });
 
-    // Touch D-pad bindings
-    uiRoot.querySelectorAll<HTMLButtonElement>("[data-dir]").forEach((btn) => {
-      const dir = btn.dataset.dir as "up" | "down" | "left" | "right";
-      const set = (v: boolean) => { runtime.input[dir] = v; };
-      btn.addEventListener("pointerdown", (e) => { e.preventDefault(); set(true); });
-      btn.addEventListener("pointerup", () => set(false));
-      btn.addEventListener("pointercancel", () => set(false));
-      btn.addEventListener("pointerleave", () => set(false));
-    });
+    // Slide-friendly Touch D-pad bindings
+    const dpad = document.getElementById("touch-dpad");
+    if (dpad) {
+      const clearDirs = () => {
+        runtime.input.up = false;
+        runtime.input.down = false;
+        runtime.input.left = false;
+        runtime.input.right = false;
+        dpad.querySelectorAll("button").forEach((b) => b.classList.remove("active"));
+      };
+      const applyFromPoint = (clientX: number, clientY: number) => {
+        clearDirs();
+        const el = document.elementFromPoint(clientX, clientY)?.closest<HTMLButtonElement>("[data-dir]");
+        if (!el) return;
+        const dir = el.dataset.dir as "up" | "down" | "left" | "right";
+        runtime.input[dir] = true;
+        el.classList.add("active");
+      };
+      dpad.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        dpad.setPointerCapture(e.pointerId);
+        applyFromPoint(e.clientX, e.clientY);
+      });
+      dpad.addEventListener("pointermove", (e) => {
+        if (e.buttons === 0 && e.pointerType === "mouse") return;
+        if (!dpad.hasPointerCapture(e.pointerId)) return;
+        applyFromPoint(e.clientX, e.clientY);
+      });
+      dpad.addEventListener("pointerup", clearDirs);
+      dpad.addEventListener("pointercancel", clearDirs);
+    }
 
     // Modal action bindings
     uiRoot.querySelectorAll<HTMLButtonElement>("[data-close]").forEach((b) => {
