@@ -1,0 +1,11 @@
+# Dependencies & build output
+node_modules/
+web/node_modules/
+web/dist/
+.DS_Store
+
+# Raw reverse-engineering workspace (keep repo clean)
+unpacked/
+decomp/
+*.jar
+*.jad
